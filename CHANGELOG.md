@@ -6,6 +6,7 @@
   and Grok Build keeps a separate Cursor sign-in. PhoneBox still does not refresh the token. When the saved sign-in
   is missing, expired, or rejected, the card uses `grok usage --json` for the plan, the percent used, and the reset.
 - **Claude quota: hide the Weekly · Fable row**: the main Weekly bar stays. A weekly window for another model still shows.
+- **Quotas: Claude and Grok on one card**: off by default. Turn on **Show Claude and Grok on one card**. The Claude card then shows one weekly ring for Claude and one for Grok.
 
 ## 0.11.5 — 2026-12-15
 

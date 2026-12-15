@@ -302,6 +302,33 @@ public sealed class GrokQuotaTests : IDisposable
     }
 
     [Fact]
+    public void ClaudeAndGrokBecomeOneCard()
+    {
+        var path = Path.Combine(_root, "combine.json");
+        File.WriteAllText(path, """{"codexBar":{"combineClaudeGrok":true}}""");
+        var agent = new QuotaMonitor(new ConfigStore(path), new ListLog());
+        var now = At("2026-12-15T16:00:00Z");
+        agent.SetStateForTest(
+            claude: new QuotaProvider("claude", "Claude", "Max · Max 5x",
+                [new QuotaLimit("Weekly", 10, At("2026-12-22T01:59:59Z"), 604800, "normal")], null, now, null),
+            grok: new QuotaProvider("grok", "Grok", "Ultra",
+                [new QuotaLimit("Weekly", 17, At("2026-12-18T03:49:29Z"), 604800, "normal")], null, now - 1000, null));
+
+        var snap = agent.Snapshot(now);
+        var card = Assert.Single(snap, p => p.Id is "claude" or "grok");
+        Assert.Equal("claude", card.Id);
+        Assert.Equal("Claude · Grok", card.Name);
+        Assert.Equal("Max · Max 5x · Ultra", card.Plan);
+        Assert.Equal(["Claude", "Grok"], card.Limits.Select(l => l.Label).ToArray());
+        Assert.Equal(10, card.Limits[0].Percent);
+        Assert.Equal(17, card.Limits[1].Percent);
+        Assert.Equal(At("2026-12-22T01:59:59Z"), card.Limits[0].ResetsAt);
+        Assert.Equal(At("2026-12-18T03:49:29Z"), card.Limits[1].ResetsAt);
+        Assert.Equal(now - 1000, card.UpdatedAt);
+        Assert.Null(card.Extra);
+    }
+
+    [Fact]
     public void AFreshCodexBarReadingWinsAndAStaleOneDoesNot()
     {
         var (agent, _, _) = Agent();

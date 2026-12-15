@@ -346,7 +346,40 @@ public sealed partial class QuotaMonitor(ConfigStore config, ILogger<QuotaMonito
             .Where(p => p.Id is not ("claude" or "codex" or "antigravity" or "grok" or "ollama" or "vibe" or "zai" or "minimax" or "commandcode" or "cline"))
             .Select(p => CodexBar.Select(null, p, now))
             .OfType<QuotaProvider>();
-        return core.Concat(_extraClaudeView).Concat(extra).Select(p => Rolled(p, now)).ToList();
+        var list = core.Concat(_extraClaudeView).Concat(extra).Select(p => Rolled(p, now)).ToList();
+        return config?.Get().CodexBar.CombineClaudeGrok == true ? CombineClaudeAndGrok(list) : list;
+    }
+
+    /// <summary>
+    /// Folds Grok into the Claude card: id stays claude, one weekly ring for each side.
+    /// A side with no window keeps its error on the card. UpdatedAt is the older of the two.
+    /// </summary>
+    internal static List<QuotaProvider> CombineClaudeAndGrok(List<QuotaProvider> list)
+    {
+        var claudeIndex = list.FindIndex(p => p.Id == "claude");
+        var grokIndex = list.FindIndex(p => p.Id == "grok");
+        if (claudeIndex < 0 || grokIndex < 0) return list;
+        var claude = list[claudeIndex];
+        var grok = list[grokIndex];
+        var limits = new List<QuotaLimit>();
+        var errors = new List<string>();
+        AddCombinedSide(limits, errors, claude, "Claude");
+        AddCombinedSide(limits, errors, grok, "Grok");
+        var plan = string.Join(" · ", new[] { claude.Plan, grok.Plan }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        long? updated = claude.UpdatedAt is null ? grok.UpdatedAt
+            : grok.UpdatedAt is null ? claude.UpdatedAt
+            : Math.Min(claude.UpdatedAt.Value, grok.UpdatedAt.Value);
+        list[claudeIndex] = new QuotaProvider("claude", "Claude · Grok", plan, limits, null, updated,
+            errors.Count == 0 ? null : string.Join(" · ", errors));
+        list.RemoveAt(grokIndex);
+        return list;
+    }
+
+    private static void AddCombinedSide(List<QuotaLimit> limits, List<string> errors, QuotaProvider provider, string label)
+    {
+        var pick = provider.Limits.FirstOrDefault(l => l.Label == "Weekly") ?? (provider.Limits.Count > 0 ? provider.Limits[0] : null);
+        if (pick is not null) limits.Add(pick with { Label = label });
+        else if (!string.IsNullOrWhiteSpace(provider.Error)) errors.Add(provider.Error);
     }
 
     /// <summary>A window whose reset time has passed started over: the last reading (kept while the tool is not used) no longer applies.</summary>

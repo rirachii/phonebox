@@ -2923,6 +2923,8 @@ public sealed class CodexBarConfig
     public int RotateInterval { get; set; } = 8;
     /// <summary>Opt-in: poll live Codex quotas through the local Codex CLI app-server (off by default).</summary>
     public bool CodexLiveQuota { get; set; }
+    /// <summary>Opt-in: one card for Claude and Grok, each with its own weekly ring (off by default).</summary>
+    public bool CombineClaudeGrok { get; set; }
 }
 
 /// <summary>
