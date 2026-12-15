@@ -140,6 +140,47 @@ internal static class GrokQuota
         };
     }
 
+    /// <summary>
+    /// <c>grok usage --json</c>. Used when the saved auth.x.ai token cannot be sent. A percent is required.
+    /// Pay-as-you-go cents are not shown: the bar is the included window.
+    /// </summary>
+    internal static Reading? ParseUsageCli(string json, long nowMs)
+    {
+        _ = nowMs;
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(json); }
+        catch (JsonException) { return null; }
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (!string.Equals(Str(doc.RootElement, "status"), "ok", StringComparison.OrdinalIgnoreCase)) return null;
+            if (Finite(Prop(doc.RootElement, "usedPercent")) is not { } percent) return null;
+            var period = Str(doc.RootElement, "period");
+            long? window = period?.ToLowerInvariant() switch
+            {
+                "weekly" => 7 * 86400L,
+                "monthly" => 30 * 86400L,
+                _ => null,
+            };
+            return new Reading(Math.Clamp(percent, 0, 100), IsoMs(Str(doc.RootElement, "resetsAt")), window,
+                WindowLabel(window), PlanName(Str(doc.RootElement, "plan")), null, false);
+        }
+    }
+
+    /// <summary>
+    /// The Grok CLI. PATH first, then <c>GROK_HOME/bin/grok</c> or <c>~/.grok/bin/grok</c>.
+    /// The agent service often has a PATH that does not include the user bin directory.
+    /// </summary>
+    internal static string? FindCli()
+    {
+        if (ToolProcess.Find("grok") is { } onPath) return onPath;
+        var root = Environment.GetEnvironmentVariable("GROK_HOME");
+        if (string.IsNullOrWhiteSpace(root))
+            root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".grok");
+        var homeBin = Path.Combine(root, "bin", OperatingSystem.IsWindows() ? "grok.exe" : "grok");
+        return File.Exists(homeBin) ? homeBin : null;
+    }
+
     /// <summary>Weekly or monthly when the measured period is that long. Time left until reset is not a duration.</summary>
     internal static string WindowLabel(long? windowSec)
     {

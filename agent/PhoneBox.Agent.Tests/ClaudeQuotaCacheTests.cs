@@ -114,4 +114,22 @@ public sealed class ClaudeQuotaCacheTests
         Assert.Equal(2, limits.Count);
         Assert.DoesNotContain(limits, l => l.Label == "Monthly spend");
     }
+
+    [Fact]
+    public void WeeklyFableIsHiddenAndAnotherModelWindowStays()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("""
+            {
+              "limits": [
+                {"kind":"weekly_all","percent":7,"resets_at":"2026-12-21T00:00:00Z","severity":"normal"},
+                {"kind":"weekly_scoped","percent":0,"resets_at":"2026-12-21T00:00:00Z","severity":"normal","scope":{"model":{"display_name":"Fable"}}},
+                {"kind":"weekly_scoped","percent":12,"resets_at":"2026-12-21T00:00:00Z","severity":"normal","scope":{"model":{"display_name":"Opus"}}}
+              ]
+            }
+            """);
+        var limits = QuotaMonitor.ParseClaudeLimits(doc.RootElement);
+        Assert.Equal(["Weekly", "Weekly · Opus"], limits.Select(l => l.Label).ToArray());
+        Assert.Equal(7, limits[0].Percent);
+        Assert.Equal(12, limits[1].Percent);
+    }
 }

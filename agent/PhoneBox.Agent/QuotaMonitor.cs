@@ -32,7 +32,8 @@ public sealed record QuotaProvider(string Id, string Name, string Plan, IReadOnl
 ///  - Codex: live account quota through the signed-in Codex CLI app-server, with local session logs as fallback.
 ///  - Antigravity: a running local server, or the signed-in agy CLI's structured /usage command.
 ///  - Grok: cli-chat-proxy.grok.com with the bearer from ~/.grok/auth.json (GROK_HOME overrides that folder).
-///    The token is only read and never refreshed; the Grok CLI refreshes it itself.
+///    The token is only read and never refreshed. When that sign-in is missing, expired, or rejected,
+///    the card uses `grok usage --json` instead.
 ///  - Ollama: ollama.com/api/balance with the API key in OLLAMA_API_KEY, only while a page shows Ollama quotas.
 ///  - Z.ai: api.z.ai/api/monitor/usage/quota/limit with the API key in ZAI_API_KEY, only while a page shows Z.ai quotas.
 ///  - MiniMax: the Token Plan usage endpoint of the key's own site (MINIMAX_API_KEY, or MINIMAX_CN_API_KEY for the
@@ -1026,6 +1027,10 @@ public sealed partial class QuotaMonitor(ConfigStore config, ILogger<QuotaMonito
                 var kind = Str(l, "kind");
                 var model = l.TryGetProperty("scope", out var sc) && sc.ValueKind == JsonValueKind.Object
                     && sc.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.Object ? Str(m, "display_name") : null;
+                // Fable is a separate weekly pool. The main Weekly bar is the one the card should show.
+                if (string.Equals(kind, "weekly_scoped", StringComparison.Ordinal)
+                    && string.Equals(model, "Fable", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 var (label, window) = kind switch
                 {
                     "session" => ("5-hour session", 5 * 3600L),

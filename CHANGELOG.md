@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Grok quota: `grok usage` when the saved sign-in cannot be sent**: the auth.x.ai access token expires on its own,
+  and Grok Build keeps a separate Cursor sign-in. PhoneBox still does not refresh the token. When the saved sign-in
+  is missing, expired, or rejected, the card uses `grok usage --json` for the plan, the percent used, and the reset.
+- **Claude quota: hide the Weekly · Fable row**: the main Weekly bar stays. A weekly window for another model still shows.
+
 ## 0.11.5 — 2026-12-15
 
 - **AI sessions: OpenCode in a terminal (#1759)**: with **Show OpenCode sessions** on, sessions of OpenCode run in a

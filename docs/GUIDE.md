@@ -298,7 +298,8 @@ still show up in the Sessions widget.
 **Grok quotas** need the Grok CLI sign-in (`grok login`). PhoneBox reads the token in `~/.grok/auth.json`
 (`GROK_HOME` overrides that folder) and asks `cli-chat-proxy.grok.com` for the credit window, only while an enabled
 page shows Grok quotas (a Quotas, CodexBar or Quota ring widget, or a Clock status line, that includes Grok). It does
-not refresh the token, start `grok`, or send the token to the phone. When the file holds several sign-ins, a SuperGrok
+not refresh the token or send it to the phone. When that sign-in is missing, expired, or rejected, the card reads
+`grok usage --json` instead (the plan, the percent used, and the reset). When the file holds several sign-ins, a SuperGrok
 (`auth.x.ai`) sign-in comes before a legacy one, and among sign-ins of the same kind the one that expires last (the
 one the Grok CLI refreshed most recently) is used. The bar is the weekly or monthly included credits. A prepaid
 balance is shown in dollars only when the reply includes one. The included credits stay a percentage.

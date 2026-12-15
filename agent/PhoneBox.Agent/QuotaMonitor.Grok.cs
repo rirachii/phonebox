@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -8,6 +9,11 @@ public sealed partial class QuotaMonitor
 {
     /// <summary>The Grok CLI's auth file (read only). Tests point it at a file of their own.</summary>
     internal string GrokAuthPath { get; init; } = GrokQuota.DefaultAuthPath();
+
+    /// <summary>
+    /// Reads <c>grok usage --json</c>. Null runs the CLI. Tests pass the JSON, or null when the command is absent.
+    /// </summary>
+    internal Func<CancellationToken, Task<string?>>? GrokUsage { get; init; }
 
     private volatile QuotaProvider? _grok;
     private long _grokNextAt;
@@ -71,6 +77,12 @@ public sealed partial class QuotaMonitor
         var auth = GrokQuota.ReadAuth(json, nowMs);
         if (auth.Kind != GrokQuota.AuthKind.Ready || auth.SignIn is null)
         {
+            if (await PublishGrokUsageCli(nowMs, ct))
+            {
+                _grokFailures = _grokOffline = 0;
+                _grokNextAt = nowMs + GrokHealthyMs;
+                return;
+            }
             _grok = KeepGrok(_grok?.Plan ?? "Grok", auth.Kind == GrokQuota.AuthKind.Expired
                 ? "Token expired; it will refresh when Grok runs" : "Not signed in to Grok");
             _grokNextAt = nowMs + GrokTokenRecheckMs;
@@ -130,6 +142,7 @@ public sealed partial class QuotaMonitor
                 return (GrokResult.Limited, RetryAfter(res.Headers.RetryAfter) ?? TimeSpan.FromMinutes(5));
             if (res.StatusCode == HttpStatusCode.Unauthorized)
             {
+                if (await PublishGrokUsageCli(nowMs, ct)) return (GrokResult.Ok, null);
                 _grok = KeepGrok(signIn.PlanFallback, GrokRefusedMessage);
                 return (GrokResult.Refused, null);
             }
@@ -210,6 +223,39 @@ public sealed partial class QuotaMonitor
             log.LogDebug("grok plan: {Msg}", ex.Message);
             return null;
         }
+    }
+
+    /// <summary>Publishes the CLI usage window. False when the command is missing or its JSON has no percent.</summary>
+    private async Task<bool> PublishGrokUsageCli(long nowMs, CancellationToken ct)
+    {
+        string? body;
+        try { body = GrokUsage is { } read ? await read(ct) : await GrokUsageProcessAsync(ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
+        {
+            log.LogDebug("grok usage: {Msg}", ex.Message);
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(body)) return false;
+        var reading = GrokQuota.ParseUsageCli(body, nowMs);
+        if (reading?.Percent is not { } pct) return false;
+        _grok = new QuotaProvider("grok", "Grok", reading.Value.Tier ?? "Grok",
+            [new QuotaLimit(reading.Value.Label, pct, reading.Value.ResetsAt, reading.Value.WindowSec, "normal")],
+            reading.Value.Extra, nowMs, null);
+        return true;
+    }
+
+    private static async Task<string?> GrokUsageProcessAsync(CancellationToken ct)
+    {
+        var path = GrokQuota.FindCli();
+        if (path is null) return null;
+        var start = new ProcessStartInfo(path);
+        start.ArgumentList.Add("usage");
+        start.ArgumentList.Add("--json");
+        // A missing sign-in must not open a browser from the agent.
+        start.Environment["BROWSER"] = "false";
+        var result = await ToolProcess.RunAsync(start, TimeSpan.FromSeconds(20), ct);
+        return result.ExitCode == 0 ? result.Output : null;
     }
 
     private static HttpRequestMessage GrokRequest(string url, string token)

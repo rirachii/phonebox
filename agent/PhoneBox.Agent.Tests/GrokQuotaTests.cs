@@ -27,11 +27,17 @@ public sealed class GrokQuotaTests : IDisposable
     private void WriteReady(string token = Token, string expires = "2026-12-01T00:00:00Z", string name = "https://auth.x.ai::fixture") =>
         WriteAuth("{\"" + name + "\":{\"key\":\"" + token + "\",\"expires_at\":\"" + expires + "\",\"auth_mode\":\"oidc\",\"email\":\"person@example.test\"}}");
 
-    private (QuotaMonitor Agent, Script Http, ListLog Log) Agent()
+    private (QuotaMonitor Agent, Script Http, ListLog Log) Agent(Func<CancellationToken, Task<string?>>? usage = null)
     {
         var http = new Script();
         var log = new ListLog();
-        return (new QuotaMonitor(log) { GrokAuthPath = Path.Combine(_root, "auth.json"), HttpHandler = http }, http, log);
+        return (new QuotaMonitor(log)
+        {
+            GrokAuthPath = Path.Combine(_root, "auth.json"),
+            HttpHandler = http,
+            // Tests never start the real Grok CLI. A test that wants its JSON passes it in.
+            GrokUsage = usage ?? (_ => Task.FromResult<string?>(null)),
+        }, http, log);
     }
 
     [Fact]
@@ -206,6 +212,53 @@ public sealed class GrokQuotaTests : IDisposable
         Assert.Contains("expired", grok.Error, StringComparison.OrdinalIgnoreCase);
     }
 
+    // `grok usage --json` on 15 Dec 2026, plan Ultra, weekly window. The saved auth.x.ai token was already expired.
+    private const string UsageCli = """
+        {"status":"ok","plan":"Ultra","period":"weekly","usedPercent":15.387670367361675,"resetsAt":"2026-12-18T03:49:29Z","payAsYouGo":{"mode":"unlimited","usedCents":0},"partialFailure":null}
+        """;
+
+    [Fact]
+    public void UsageCommandJsonBecomesTheWeeklyWindow()
+    {
+        var reading = GrokQuota.ParseUsageCli(UsageCli, At("2026-12-15T15:00:00Z"));
+        Assert.NotNull(reading);
+        Assert.Equal(15.387670367361675, reading.Value.Percent);
+        Assert.Equal("Weekly", reading.Value.Label);
+        Assert.Equal(7 * 86400L, reading.Value.WindowSec);
+        Assert.Equal(At("2026-12-18T03:49:29Z"), reading.Value.ResetsAt);
+        Assert.Equal("Ultra", reading.Value.Tier);
+        Assert.Null(reading.Value.Extra);
+
+        Assert.Null(GrokQuota.ParseUsageCli("""{"status":"error","plan":"Ultra","usedPercent":15}""", Now));
+    }
+
+    [Fact]
+    public async Task AnExpiredSignInUsesTheUsageCommandAndDoesNotSendTheToken()
+    {
+        WriteReady(expires: "2020-01-01T00:00:00Z");
+        var calls = 0;
+        var (agent, http, _) = Agent(_ =>
+        {
+            calls++;
+            return Task.FromResult<string?>(UsageCli);
+        });
+        http.Reply = _ => throw new InvalidOperationException("the expired token was sent");
+        await agent.GrokTickAsync(Now, default);
+
+        Assert.Empty(http.Urls);
+        Assert.Equal(1, calls);
+        var grok = Assert.Single(agent.Snapshot(Now), p => p.Id == "grok");
+        Assert.Null(grok.Error);
+        Assert.Equal("Ultra", grok.Plan);
+        var limit = Assert.Single(grok.Limits);
+        Assert.Equal("Weekly", limit.Label);
+        Assert.Equal(15.4, Math.Round(limit.Percent, 1));
+        Assert.Equal(At("2026-12-18T03:49:29Z"), limit.ResetsAt);
+
+        await agent.GrokTickAsync(Now + 60_000, default);
+        Assert.Equal(1, calls);
+    }
+
     [Fact]
     public async Task ARefusalIsNotLoggedAndTheSameTokenIsNotSentAgain()
     {
@@ -279,7 +332,12 @@ public sealed class GrokQuotaTests : IDisposable
         var path = Path.Combine(_root, "config.json");
         File.WriteAllText(path, config);
         var http = new Script { Reply = _ => Json(Credits) };
-        return (new QuotaMonitor(new ConfigStore(path), new ListLog()) { GrokAuthPath = Path.Combine(_root, "auth.json"), HttpHandler = http }, http);
+        return (new QuotaMonitor(new ConfigStore(path), new ListLog())
+        {
+            GrokAuthPath = Path.Combine(_root, "auth.json"),
+            HttpHandler = http,
+            GrokUsage = _ => Task.FromResult<string?>(null),
+        }, http);
     }
 
     // A second, enabled page without quotas: the agent re-enables the first page when every page is off.
